@@ -1,0 +1,84 @@
+{
+  "params": {
+    "fecha_inicio": "2022-01-01",
+    "fecha_fin": "2025-01-01",
+    "dias_habiles_anio": 252,
+    "tamanos_instancia": [
+      10,
+      30,
+      60,
+      100
+    ],
+    "w_max_base": 0.2,
+    "tol_solver": 1e-10,
+    "repeticiones_tiempo": 10,
+    "semilla_rng": 42
+  },
+  "dias_habiles": 752,
+  "tickers_base10": [
+    "AAPL",
+    "MSFT",
+    "JNJ",
+    "JPM",
+    "XOM",
+    "PG",
+    "AMZN",
+    "CAT",
+    "NEE",
+    "LIN"
+  ],
+  "R_min_base10_pct": 16.0765,
+  "r_gmv_base10_pct": 10.2279,
+  "r_max_base10_pct": 19.9756,
+  "check_grad_err": 2.459733338211496e-09,
+  "base10_lagrange": {
+    "vol_pct": 14.8522,
+    "lam": -0.01079657884470361,
+    "mu_R": 0.07005442973104797,
+    "w_min_pct": -10.91,
+    "w_max_pct": 36.98
+  },
+  "base10_slsqp": {
+    "vol_pct": 15.4535,
+    "tiempo_ms": 3.762,
+    "nit": 29,
+    "nfev": 29,
+    "res_est": 1.3403947798171917e-06,
+    "viol_primal": 2.7755575615628914e-17,
+    "res_comp": 2.5638091863545834e-18
+  },
+  "base10_trust_constr": {
+    "vol_pct": 15.4536,
+    "tiempo_ms": 59.764,
+    "nit": 27,
+    "nfev": 22,
+    "lam": -0.011086023930842707,
+    "mu_R": 0.09238010941665772,
+    "res_est": 3.850676330429553e-11,
+    "viol_primal": 2.220446049250313e-15,
+    "res_comp": 6.368157498252253e-08
+  },
+  "max_diff_pesos_base10": 6.424715178560136e-05,
+  "instancias_meta": {
+    "10": {
+      "r_gmv": 10.228,
+      "r_max": 19.976,
+      "r_obj": 16.077
+    },
+    "30": {
+      "r_gmv": 10.7,
+      "r_max": 41.666,
+      "r_obj": 29.28
+    },
+    "60": {
+      "r_gmv": 11.352,
+      "r_max": 45.637,
+      "r_obj": 31.923
+    },
+    "100": {
+      "r_gmv": 11.362,
+      "r_max": 45.637,
+      "r_obj": 31.927
+    }
+  }
+}

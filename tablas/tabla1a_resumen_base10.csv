@@ -1,0 +1,4 @@
+Enfoque,Varianza 2f*,Volatilidad σ* (%),Retorno (%),λ (presup.),μ_R (retorno),Res. estacionariedad,Viol. primal,Holg. comp.
+Lagrange puro (Merton),0.022059,14.8522,16.077,-0.010797,0.070054,1.39e-17,N/A (sin cotas),N/A
+KKT – SLSQP,0.023881,15.4535,16.077,-0.011086,0.092371,1.34e-06,2.78e-17,2.56e-18
+KKT – trust-constr,0.023881,15.4536,16.077,-0.011086,0.09238,3.85e-11,2.22e-15,6.37e-08

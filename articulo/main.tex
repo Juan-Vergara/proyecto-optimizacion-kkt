@@ -1,0 +1,505 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+% Etiquetas en español siguiendo estética IEEE
+\addto\captionsspanish{%
+  \renewcommand{\tablename}{TABLA}%
+  \renewcommand{\figurename}{Fig.}%
+  \renewcommand{\refname}{Referencias}%
+  \renewcommand{\abstractname}{Resumen}%
+}
+\renewcommand{\IEEEkeywordsname}{Palabras clave}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+
+% Ajuste moderado de espacios de flotantes para mantener cuerpo en 7--8 paginas
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+
+\begin{document}
+
+\title{Optimizaci{\'o}n de Portafolios de Inversi{\'o}n mediante Condiciones KKT: Comparaci{\'o}n entre SLSQP y Punto Interior sobre Datos Reales del S\&P 500}
+
+\author{
+\IEEEauthorblockN{Sergio Andr{\'e}s P{\'e}rez Gonz{\'a}lez, Guillermo Alberto Correa Cubillos,\\
+Jeisson Duv{\'a}n Bare{\~n}o Ruiz y Juan Luis Vergara Novoa}
+\IEEEauthorblockA{Facultad de Ingenier{\'i}a, Universidad Nacional de Colombia, Sede Bogot{\'a}, Colombia\\
+Curso de Optimizaci{\'o}n --- Unidad 7: Multiplicadores de Lagrange y Condiciones KKT}
+}
+
+\maketitle
+
+\begin{abstract}
+La selecci{\'o}n {\'o}ptima de portafolios bajo el modelo media--varianza de Markowitz exige incorporar restricciones pr{\'a}cticas ---prohibici{\'o}n de ventas en corto y topes por activo--- que invalidan la f{\'o}rmula cerrada de Lagrange y requieren resolver las condiciones de Karush--Kuhn--Tucker (KKT). Este art{\'i}culo formula y audita el modelo cuadr{\'a}tico convexo de Markowitz con presupuesto completo, retorno m{\'i}nimo y cotas de caja sobre precios reales de 100 acciones del S\&P~500 (2022--2024). Se comparan dos algoritmos en SciPy: Programaci{\'o}n Cuadr{\'a}tica Secuencial (SLSQP) frente a Punto Interior con Regi{\'o}n de Confianza (\texttt{trust-constr}), evaluando calidad de soluci{\'o}n, residuos KKT, tiempo de c{\'o}mputo ($n \in \{10,30,60,100\}$) y facilidad de uso. Ambos solvers alcanzan el mismo {\'o}ptimo global ($\|\Delta\vect{w}\|_\infty = 6{,}4\times 10^{-5}$ en $n=10$), mientras Lagrange puro exige ventas en corto ($-10{,}91\,\%$) y sobreconcentraci{\'o}n ($36{,}98\,\%$). Con derivadas anal{\'i}ticas, SLSQP es $7\times$ m{\'a}s r{\'a}pido en $n=100$ ($286{,}0\text{ ms}$ frente a $1990{,}5\text{ ms}$), pero \texttt{trust-constr} logra residuos KKT cinco {\'o}rdenes menores ($\sim 10^{-11}$) y retorna los multiplicadores duales nativamente. El an{\'a}lisis de sensibilidad valida el teorema de la envolvente y muestra que un tope de $20\,\%$ eleva los activos efectivos de $4{,}40$ a $6{,}29$ con solo $+0{,}32$ puntos porcentuales de volatilidad.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Condiciones KKT, multiplicadores de Lagrange, optimizaci{\'o}n de portafolios, SLSQP, m{\'e}todo de punto interior.
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introducci{\'o}n}
+% =====================================================================
+La asignaci{\'o}n eficiente de capital entre activos riesgosos constituye uno de los problemas fundacionales de la ingenier{\'i}a financiera y la investigaci{\'o}n de operaciones. Desde la formulaci{\'o}n media--varianza introducida por Markowitz~\cite{markowitz1952}, el problema consiste en minimizar la varianza del portafolio para un nivel deseado de retorno esperado, aprovechando las correlaciones imperfectas entre activos para diversificar el riesgo. Cuando solo se imponen restricciones lineales de igualdad (presupuesto total y retorno objetivo exacto), el problema admite una soluci{\'o}n anal{\'i}tica elegante por multiplicadores de Lagrange~\cite{merton1972}. Sin embargo, en la pr{\'a}ctica institucional los fondos de inversi{\'o}n enfrentan restricciones de desigualdad estrictas ---como la prohibici{\'o}n de ventas en corto ($w_i \ge 0$) y l{\'i}mites m{\'a}ximos de exposici{\'o}n por emisor ($w_i \le w_{\max}$)--- que rompen la f{\'o}rmula cerrada y obligan a caracterizar el {\'o}ptimo mediante las condiciones de Karush--Kuhn--Tucker (KKT)~\cite{nocedal2006}.
+
+La relevancia pr{\'a}ctica de resolver correctamente este sistema KKT va m{\'a}s all{\'a} de obtener un vector de pesos factible. Primero, imponer restricciones de caja mitiga la sensibilidad extrema del modelo de Markowitz a los errores muestrales y evita carteras concentradas e inoperables~\cite{jagannathan2003,kolm2014}. Segundo, los multiplicadores KKT ($\lambda, \mu_R, \mu_i^-, \mu_i^+$) poseen una interpretaci{\'o}n econ{\'o}mica directa como precios sombra: cuantifican cu{\'a}nto riesgo adicional implica exigir mayor rentabilidad y qu{\'e} activos restringen con mayor severidad la diversificaci{\'o}n. Tercero, en entornos computacionales abiertos como Python/SciPy~\cite{virtanen2020}, la elecci{\'o}n del algoritmo num{\'e}rico y la entrega de derivadas exactas condicionan de forma decisiva el tiempo de c{\'o}mputo, la precisi{\'o}n dual y la facilidad de an{\'a}lisis.
+
+El aporte de este art{\'i}culo es triple: (i) contrasta cuantitativamente la soluci{\'o}n anal{\'i}tica de Lagrange puro frente a la soluci{\'o}n KKT con restricciones reales sobre datos hist{\'o}ricos verificables del S\&P~500 (2022--2024); (ii) realiza una comparaci{\'o}n controlada y escalable ($n \in \{10,30,60,100\}$) entre Programaci{\'o}n Cuadr{\'a}tica Secuencial (SLSQP)~\cite{kraft1988} y Punto Interior con Regi{\'o}n de Confianza (\texttt{trust-constr})~\cite{byrd1999}, midiendo el impacto de suministrar gradiente y Hessiana anal{\'i}ticos, la calibraci{\'o}n del par{\'a}metro de barrera y la robustez frente al punto inicial; y (iii) ejecuta un an{\'a}lisis de sensibilidad sobre dos par{\'a}metros clave ($R_{\min}$ y $w_{\max}$) validando emp{\'i}ricamente las identidades del teorema de la envolvente a trav{\'e}s de los multiplicadores KKT.
+
+% =====================================================================
+\section{Trabajos relacionados}
+% =====================================================================
+La literatura sobre optimizaci{\'o}n de portafolios y sus algoritmos de resoluci{\'o}n puede sintetizarse en tres ejes tem{\'a}ticos estrechamente vinculados a este estudio.
+
+\subsection{Del modelo media--varianza a las restricciones pr{\'a}cticas}
+El marco original de Markowitz~\cite{markowitz1952} estableci{\'o} el intercambio cuadr{\'a}tico entre riesgo y rendimiento, y Merton~\cite{merton1972} deriv{\'o} anal{\'i}ticamente la frontera eficiente mediante multiplicadores de Lagrange cuando se permiten ventas en corto sin l{\'i}mites. No obstante, la aplicaci{\'o}n directa de esa soluci{\'o}n sin cotas produce pesos extremos e inestables ante peque{\~n}as perturbaciones en los retornos estimados. En un trabajo seminal, Jagannathan y Ma~\cite{jagannathan2003} demostraron te{\'o}rica y emp{\'i}ricamente sobre acciones estadounidenses que imponer restricciones de no negatividad ($w_i \ge 0$) y topes superiores equivale a aplicar una regularizaci{\'o}n (\textit{shrinkage}) sobre la matriz de covarianzas, reduciendo el riesgo fuera de muestra incluso cuando las restricciones no son verdaderas en sentido estad{\'i}stico.
+
+Revisiones posteriores de gran alcance confirman esta vigencia. Kolm \textit{et al.}~\cite{kolm2014} sintetizaron seis d{\'e}cadas de investigaci{\'o}n destacando que las restricciones de diversificaci{\'o}n, exposici{\'o}n y robustez son esenciales para cerrar la brecha entre la teor{\'i}a y la gesti{\'o}n real. En el contexto latinoamericano, De~Greiff y Rivera~\cite{degreiff2018} mostraron sobre la Bolsa de Valores de Colombia que omitir fricciones operativas conduce a carteras ineficientes en mercados concentrados. M{\'a}s recientemente, Boyd \textit{et al.}~\cite{boyd2024} revisitaron el marco de Markowitz a los setenta a{\~n}os de su publicaci{\'o}n, demostrando que su extensi{\'o}n convexa con l{\'i}mites de exposici{\'o}n y riesgo sigue siendo la base est{\'a}ndar de la construcci{\'o}n moderna de portafolios.
+
+\subsection{Condiciones KKT y an{\'a}lisis dual en portafolios}
+Desde el punto de vista de la optimizaci{\'o}n no lineal, el texto de referencia de Nocedal y Wright~\cite{nocedal2006} formaliza c{\'o}mo las condiciones KKT generalizan los multiplicadores de Lagrange a desigualdades mediante factibilidad dual y holgura complementaria, garantizando optimalidad global cuando el objetivo es convexo y las restricciones son afines. En la literatura reciente aplicada a finanzas, Sukono \textit{et al.}~\cite{sukono2024} utilizaron formulaciones Lagrangiano--KKT en modelos cuadr{\'a}ticos media--VaR con pasivos y activos libres de riesgo sobre acciones del sector minero y energ{\'e}tico, evidenciando la utilidad anal{\'i}tica de los multiplicadores para interpretar la sensibilidad a la aversi{\'o}n al riesgo. Sin embargo, los estudios emp{\'i}ricos suelen reportar {\'u}nicamente la curva de volatilidad frente al retorno y omiten la verificaci{\'o}n num{\'e}rica expl{\'i}cita de los cuatro residuos KKT y de las derivadas de sensibilidad del teorema de la envolvente.
+
+\subsection{M{\'e}todos num{\'e}ricos: SQP/conjunto activo vs. punto interior}
+Para resolver programas cuadr{\'a}ticos y no lineales con restricciones de caja existen dos paradigmas dominantes~\cite{nocedal2006}. Por un lado, los m{\'e}todos de Programaci{\'o}n Cuadr{\'a}tica Secuencial (SQP) y conjunto activo ---cuyo exponente cl{\'a}sico en software cient{\'i}fico es el algoritmo SLSQP de Kraft~\cite{kraft1988}--- resuelven subproblemas cuadr{\'a}ticos sobre un conjunto estimado de restricciones activas. Estudios recientes confirman la vigencia de esta familia: Garg \textit{et al.}~\cite{garg2025} aplicaron SLSQP en SciPy para gesti{\'o}n de riesgo bajo Teor{\'i}a Moderna de Portafolios, mientras Vogklis y Lagaris~\cite{vogklis2025} propusieron un esquema primal--dual de conjunto activo con multiplicadores de Lagrange para programas cuadr{\'a}ticos convexos con cotas de caja.
+
+Por otro lado, los m{\'e}todos de punto interior atraviesan el interior de la regi{\'o}n factible mediante funciones de barrera logar{\'i}tmica. Byrd, Hribar y Nocedal~\cite{byrd1999} formularon el algoritmo primal--dual de punto interior con regi{\'o}n de confianza que hoy respalda el m{\'e}todo \texttt{trust-constr} de SciPy~\cite{virtanen2020}. En la l{\'i}nea de escalamiento computacional para portafolios, Kontosakos~\cite{kontosakos2020} estudi{\'o} formulaciones vectorizadas de programaci{\'o}n cuadr{\'a}tica para acelerar m{\'u}ltiples escenarios media--varianza, y Schwan \textit{et al.}~\cite{schwan2023} desarrollaron \texttt{PIQP}, un solver de punto interior proximal que mejora la estabilidad num{\'e}rica en problemas cuadr{\'a}ticos medianos y grandes.
+
+\subsection{Vac{\'i}o identificado y pregunta de investigaci{\'o}n}
+Aunque \cite{garg2025} emplea SLSQP en SciPy para Markowitz y \cite{byrd1999,schwan2023,vogklis2025} analizan por separado variantes de punto interior y conjunto activo, existe un vac{\'i}o pr{\'a}ctico para el ingeniero que modela en Python/SciPy: falta una comparaci{\'o}n controlada sobre \textit{las mismas instancias reales escalables} entre SLSQP y \texttt{trust-constr} que eval{\'u}e simult{\'a}neamente: (a) la exactitud de las cuatro condiciones KKT, (b) el costo real de omitir gradientes o Hessianas anal{\'i}ticas y el efecto del par{\'a}metro de barrera inicial, y (c) el uso directo de los multiplicadores KKT para explicar c{\'o}mo cambia la decisi{\'o}n de inversi{\'o}n ante variaciones de $R_{\min}$ y $w_{\max}$. Este art{\'i}culo aborda precisamente dicha pregunta.
+
+% =====================================================================
+\section{Formulaci{\'o}n matem{\'a}tica}
+% =====================================================================
+\subsection{Conjuntos, par{\'a}metros y variables de decisi{\'o}n}
+Sea $\mathcal{I} = \{1, 2, \dots, n\}$ el conjunto de activos financieros riesgosos considerados. A partir de una serie hist{\'o}rica de $T_{\text{obs}}$ retornos diarios simples ajustados $\vect{R}_t \in \R^n$ ($t = 1, \dots, T_{\text{obs}}$), se definen los par{\'a}metros anualizados (con $T = 252$ d{\'i}as h{\'a}biles por a{\~n}o):
+\begin{itemize}
+    \item $\vect{r} = (r_1, \dots, r_n)^\top \in \R^n$: vector de retornos esperados anuales, estimado como $\vect{r} = 252\,\bar{\vect{R}}$.
+    \item $\vect{\Sigma} \in \R^{n \times n}$: matriz de covarianzas anualizada, sim{\'e}trica y definida positiva ($\vect{\Sigma} = \vect{\Sigma}^\top \succ 0$), estimada como $\vect{\Sigma} = 252\,\operatorname{Cov}(\vect{R})$.
+    \item $R_{\min} \in \R$: retorno esperado anual m{\'i}nimo exigido por el inversionista.
+    \item $w_{\max} \in [1/n, 1]$: fracci{\'o}n m{\'a}xima de capital permitida en un solo activo (tope de diversificaci{\'o}n).
+\end{itemize}
+La variable de decisi{\'o}n es el vector de ponderaciones del portafolio $\vect{w} = (w_1, \dots, w_n)^\top \in \R^n$, donde $w_i$ representa la proporci{\'o}n del capital total asignada al activo $i$.
+
+\subsection{Modelo de optimizaci{\'o}n cuadr{\'a}tica con restricciones}
+El objetivo es minimizar la mitad de la varianza del portafolio (equivalente a minimizar la varianza y la volatilidad anual $\sigma(\vect{w}) = \sqrt{\vect{w}^\top \vect{\Sigma} \vect{w}}$):
+\begin{equation}
+\min_{\vect{w} \in \R^n} \; f(\vect{w}) = \frac{1}{2}\,\vect{w}^\top \vect{\Sigma}\,\vect{w}
+\label{eq:obj}
+\end{equation}
+sujeto a una restricci{\'o}n de igualdad y $2n + 1$ restricciones de desigualdad:
+\begin{align}
+h(\vect{w}) &= \vect{1}^\top \vect{w} - 1 = 0, \label{eq:eq_presup}\\
+g_R(\vect{w}) &= R_{\min} - \vect{r}^\top \vect{w} \le 0, \label{eq:ineq_ret}\\
+g_i^-(\vect{w}) &= -w_i \le 0, \qquad \forall i \in \mathcal{I}, \label{eq:ineq_short}\\
+g_i^+(\vect{w}) &= w_i - w_{\max} \le 0, \qquad \forall i \in \mathcal{I}, \label{eq:ineq_cap}
+\end{align}
+donde $\vect{1} \in \R^n$ es el vector de unos. La ecuaci{\'o}n~\eqref{eq:eq_presup} garantiza inversi{\'o}n total del presupuesto; \eqref{eq:ineq_ret} impone la meta de rentabilidad; \eqref{eq:ineq_short} proh{\'i}be ventas en corto; y \eqref{eq:ineq_cap} controla la concentraci{\'o}n individual. El gradiente y la Hessiana de~\eqref{eq:obj} son anal{\'i}ticos y exactos:
+\begin{equation}
+\nabla f(\vect{w}) = \vect{\Sigma}\vect{w}, \qquad \nabla^2 f(\vect{w}) = \vect{\Sigma}.
+\label{eq:derivadas}
+\end{equation}
+
+\subsection{Lagrangiano y condiciones KKT}
+Asociando el multiplicador de Lagrange $\lambda \in \R$ a la igualdad~\eqref{eq:eq_presup} y los multiplicadores KKT no negativos $\mu_R \ge 0$, $\boldsymbol{\mu}^- \in \R_{\ge 0}^n$ y $\boldsymbol{\mu}^+ \in \R_{\ge 0}^n$ a las desigualdades~\eqref{eq:ineq_ret}--\eqref{eq:ineq_cap}, se define la funci{\'o}n Lagrangiana:
+\begin{multline}
+\mathcal{L}(\vect{w}, \lambda, \mu_R, \boldsymbol{\mu}^-, \boldsymbol{\mu}^+) = \frac{1}{2}\vect{w}^\top \vect{\Sigma}\vect{w} + \lambda(\vect{1}^\top \vect{w} - 1) \\
++ \mu_R(R_{\min} - \vect{r}^\top \vect{w}) - (\boldsymbol{\mu}^-)^\top \vect{w} + (\boldsymbol{\mu}^+)^\top(\vect{w} - w_{\max}\vect{1}).
+\label{eq:lagrangiano}
+\end{multline}
+
+Como $\nabla^2 f(\vect{w}) = \vect{\Sigma} \succ 0$ es estrictamente definida positiva en todo $\R^n$ y el conjunto factible $\Omega = \{\vect{w} : \eqref{eq:eq_presup}\text{--}\eqref{eq:ineq_cap}\}$ es un politopo convexo compacto (no vac{\'i}o cuando $w_{\max} \ge 1/n$ y $R_{\min}$ no supera el m{\'a}ximo retorno alcanzable bajo las cotas), se satisfacen las condiciones de cualificaci{\'o}n de restricciones afines~\cite{nocedal2006}. En consecuencia, las cuatro condiciones KKT son \textbf{necesarias y suficientes} para el {\'o}ptimo global {\'u}nico $\vect{w}^*$:
+\begin{enumerate}
+    \item \textit{Estacionariedad:}
+    \begin{equation}
+    \nabla_{\vect{w}}\mathcal{L} = \vect{\Sigma}\vect{w}^* + \lambda \vect{1} - \mu_R \vect{r} - \boldsymbol{\mu}^- + \boldsymbol{\mu}^+ = \vect{0}.
+    \label{eq:kkt_est}
+    \end{equation}
+    \item \textit{Factibilidad primal:} $\vect{w}^* \in \Omega$ cumple \eqref{eq:eq_presup}--\eqref{eq:ineq_cap}.
+    \item \textit{Factibilidad dual:} $\mu_R \ge 0$, $\mu_i^- \ge 0$, $\mu_i^+ \ge 0$ para todo $i \in \mathcal{I}$.
+    \item \textit{Holgura complementaria:}
+    \begin{equation}
+    \begin{gathered}
+    \mu_R(R_{\min} - \vect{r}^\top\vect{w}^*) = 0,\\
+    \mu_i^- w_i^* = 0, \qquad \mu_i^+(w_i^* - w_{\max}) = 0.
+    \end{gathered}
+    \label{eq:kkt_comp}
+    \end{equation}
+\end{enumerate}
+
+Por el teorema de la envolvente~\cite{nocedal2006}, en puntos regulares donde el conjunto activo no cambia, los multiplicadores KKT miden directamente la sensibilidad local del valor {\'o}ptimo $f^* = f(\vect{w}^*)$ respecto a los par{\'a}metros de las restricciones:
+\begin{equation}
+\frac{\partial f^*}{\partial R_{\min}} = \mu_R \ge 0, \qquad \frac{\partial f^*}{\partial w_{\max}} = -\sum_{i=1}^{n} \mu_i^+ \le 0.
+\label{eq:envolvente}
+\end{equation}
+
+\subsection{Referencia anal{\'i}tica: Lagrange puro (Merton)}
+Si se relajan~\eqref{eq:ineq_short}--\eqref{eq:ineq_cap} y se fija $\vect{r}^\top \vect{w} = R_{\min}$, \eqref{eq:kkt_est} junto con las dos igualdades conforma el sistema lineal de Lagrange~\cite{merton1972}:
+\begin{equation}
+\begin{bmatrix}
+\vect{\Sigma} & \vect{1} & -\vect{r} \\
+\vect{1}^\top & 0 & 0 \\
+-\vect{r}^\top & 0 & 0
+\end{bmatrix}
+\begin{bmatrix}
+\vect{w}_{\text{Lag}} \\ \lambda \\ \mu_R
+\end{bmatrix}
+=
+\begin{bmatrix}
+\vect{0} \\ 1 \\ -R_{\min}
+\end{bmatrix}.
+\label{eq:merton}
+\end{equation}
+Esta soluci{\'o}n act{\'u}a como cota inferior te{\'o}rica de volatilidad y permite medir el costo real de las restricciones KKT.
+
+% =====================================================================
+\section{M{\'e}todos de soluci{\'o}n y dise{\~n}o experimental}
+% =====================================================================
+\subsection{Algoritmos comparados}
+Se implementaron y compararon dos m{\'e}todos de optimizaci{\'o}n no lineal con restricciones de la biblioteca \texttt{scipy.optimize.minimize}~\cite{virtanen2020}:
+
+\begin{enumerate}
+    \item \textbf{SLSQP (Programaci{\'o}n Cuadr{\'a}tica Secuencial)}~\cite{kraft1988}: En cada iteraci{\'o}n $k$, linealiza las restricciones y minimiza una aproximaci{\'o}n cuadr{\'a}tica del Lagrangiano con actualizaci{\'o}n cuasi-Newton BFGS del Hessiano, resolviendo el subproblema cuadr{\'a}tico mediante m{\'i}nimos cuadrados con restricciones de desigualdad (conjunto activo) implementados en Fortran. Las restricciones se declaran como diccionarios \texttt{eq} e \texttt{ineq} ($\ge 0$) y cotas \texttt{bounds}. Como la interfaz de SciPy no expone los multiplicadores duales de SLSQP, en este trabajo se recuperan \textit{a posteriori} resolviendo~\eqref{eq:kkt_est} por m{\'i}nimos cuadrados sobre las restricciones activas ($\text{holgura} \le 10^{-5}$) para auditar las condiciones KKT en igualdad de condiciones.
+
+    \item \textbf{Punto Interior con Regi{\'o}n de Confianza (\texttt{trust-constr})}~\cite{byrd1999}: Transforma las desigualdades en igualdades mediante variables de holgura positivas e incorpora una barrera logar{\'i}tmica $-\tau \sum \ln s_j$ cuyo par{\'a}metro $\tau \to 0$ se reduce secuencialmente. Cada subproblema de barrera se resuelve con pasos de regi{\'o}n de confianza, permitiendo explotar tanto el gradiente~\eqref{eq:derivadas} como la Hessiana exacta $\vect{\Sigma}$ (o, por defecto, aproximaci{\'o}n BFGS). Las restricciones se especifican con objetos \texttt{LinearConstraint} y \texttt{Bounds}, y el solver entrega nativamente los multiplicadores KKT en \texttt{res.v} (con convenci{\'o}n $v > 0$ en cota superior activa y $v < 0$ en cota inferior activa).
+\end{enumerate}
+
+\textbf{Calibraci{\'o}n cr{\'i}tica de par{\'a}metros:} Se fij{\'o} una tolerancia uniforme de $10^{-10}$ (\texttt{ftol} en SLSQP; \texttt{gtol} y \texttt{barrier\_tol} en \texttt{trust-constr}, con \texttt{xtol}$\,=10^{-12}$ y \texttt{maxiter}$\,=1000$). Un hallazgo metodol{\'o}gico importante de las pruebas piloto fue que el valor por defecto de \texttt{initial\_barrier\_parameter}$\,=0{,}1$ en \texttt{trust-constr} resulta casi diez veces mayor que el valor {\'o}ptimo del objetivo ($f^* \approx 0{,}011$), provocando detenciones prematuras ligeramente en el interior de la barrera. Al calibrar \texttt{initial\_barrier\_parameter}$\,=10^{-4}$ e \texttt{initial\_barrier\_tolerance}$\,=10^{-4}$ acorde con la escala del problema, el algoritmo converge limpiamente hasta la frontera activa.
+
+\subsection{Datos reales, instancias escalables y m{\'e}tricas}
+Se descargaron precios diarios de cierre ajustados por dividendos y \textit{splits} v{\'i}a \texttt{yfinance} para una ventana cerrada de tres a{\~n}os calendario (\texttt{2022-01-01} a \texttt{2025-01-01}, totalizando $753$ d{\'i}as h{\'a}biles y $T_{\text{obs}}=752$ retornos diarios), periodo que abarca tanto la ca{\'i}da inflacionaria de 2022 como la expansi{\'o}n de 2023--2024. De una lista inicial de 115 emisores l{\'i}quidos del S\&P~500 se retuvieron las primeras $100$ series completas sin valores faltantes (congeladas en archivo CSV para reproducibilidad total).
+
+\begin{table}[t]
+\centering
+\caption{Diagn{\'o}stico de convexidad y condicionamiento de las instancias reales del S\&P~500 (752 retornos diarios, 2022--2024).}
+\label{tab:instancias}
+\scriptsize
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$n$ & $[r_{\min}, r_{\max}]$ (\%) & $\lambda_{\min}(\vect{\Sigma})$ & $\lambda_{\max}(\vect{\Sigma})$ & $\kappa(\vect{\Sigma})$ & $R_{\min}$ obj. (\%) \\
+\midrule
+10  & $[-1{,}60,\; 25{,}14]$  & $1{,}50\times 10^{-2}$ & $0{,}2969$ & $19{,}8$  & $16{,}08$ \\
+30  & $[-6{,}45,\; 65{,}22]$  & $5{,}66\times 10^{-3}$ & $0{,}8496$ & $150{,}0$ & $29{,}28$ \\
+60  & $[-20{,}58,\; 65{,}22]$ & $5{,}18\times 10^{-3}$ & $1{,}9664$ & $379{,}9$ & $31{,}92$ \\
+100 & $[-20{,}58,\; 65{,}22]$ & $4{,}31\times 10^{-3}$ & $3{,}0128$ & $698{,}2$ & $31{,}93$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Como muestra la Tabla~\ref{tab:instancias}, se construyeron cuatro instancias anidadas ($n = 10, 30, 60, 100$) con $w_{\max} = 20\,\%$ y retorno objetivo $R_{\min}$ ubicado al $60\,\%$ del recorrido entre el retorno de m{\'i}nima varianza global restringido ($r_{\text{GMV}}$) y el m{\'a}ximo retorno factible bajo las cotas. Todas las matrices $\vect{\Sigma}$ resultaron estrictamente definidas positivas ($\lambda_{\min} > 0$), aunque su n{\'u}mero de condici{\'o}n $\kappa(\vect{\Sigma}) = \lambda_{\max}/\lambda_{\min}$ aumenta $35\times$ al escalar de $10$ a $100$ activos. La instancia base ($n=10$) agrupa diez emisores l{\'i}deres de sectores distintos (Fig.~\ref{fig:datos10}), cuyas correlaciones moderadas (p.~ej., $\rho_{\text{XOM,PG}} = 0{,}04$ y $\rho_{\text{JNJ,AMZN}} = 0{,}07$) ofrecen margen real de diversificaci{\'o}n. Antes de optimizar, se verific{\'o} el gradiente anal{\'i}tico con \texttt{check\_grad}, obteniendo un error de $2{,}46\times 10^{-9}$.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figuras/fig1_datos_base10.pdf}
+\caption{Caracterizaci{\'o}n de la instancia base ($n=10$, S\&P~500, 2022--2024): (a) perfil riesgo--retorno anualizado individual y (b) matriz de correlaci{\'o}n diaria entre los diez sectores seleccionados.}
+\label{fig:datos10}
+\end{figure*}
+
+Todos los experimentos se ejecutaron en Google Colab (Python 3.13.18, NumPy 2.4.6, Pandas 2.2.3, SciPy). Los tiempos de reloj (\texttt{time.perf\_counter}) se promediaron sobre 10 repeticiones independientes tras una corrida de calentamiento (3 repeticiones en las variantes sin derivadas de $n \ge 60$).
+
+% =====================================================================
+\section{Resultados}
+% =====================================================================
+\subsection{Caso base ($n=10$): Lagrange puro frente a KKT}
+En la instancia base ($n=10$, $R_{\min}=16{,}08\,\%$, $w_{\max}=20\,\%$), la Tabla~\ref{tab:base10_resumen} resume el desempe{\~n}o global y la auditor{\'i}a de las cuatro condiciones KKT, mientras la Tabla~\ref{tab:base10_pesos} y la Fig.~\ref{fig:base10} detallan la asignaci{\'o}n por activo y sus multiplicadores duales.
+
+\begin{table*}[t]
+\centering
+\caption{Resumen de soluciones y auditor{\'i}a de las cuatro condiciones KKT en la instancia base ($n=10$, $R_{\min}=16{,}08\,\%$, $w_{\max}=20\,\%$).}
+\label{tab:base10_resumen}
+\scriptsize
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+Enfoque & Varianza $2f^*$ & Volatilidad $\sigma^*$ (\%) & Retorno (\%) & $\lambda$ & $\mu_R$ & $\|\nabla_{\vect{w}}\mathcal{L}\|_\infty$ & Viol. primal & Holg. comp. \\
+\midrule
+Lagrange puro (Merton) & $0{,}022059$ & $14{,}8522$ & $16{,}077$ & $-0{,}010797$ & $0{,}070054$ & $1{,}39\times 10^{-17}$ & N/A (sin cotas) & N/A \\
+KKT --- SLSQP (grad. exacto) & $0{,}023881$ & $15{,}4535$ & $16{,}077$ & $-0{,}011086$ & $0{,}092371$ & $1{,}34\times 10^{-6}$ & $2{,}78\times 10^{-17}$ & $2{,}56\times 10^{-18}$ \\
+KKT --- \texttt{trust-constr} (Hess. exacta) & $0{,}023881$ & $15{,}4536$ & $16{,}077$ & $-0{,}011086$ & $0{,}092380$ & $3{,}85\times 10^{-11}$ & $2{,}22\times 10^{-15}$ & $6{,}37\times 10^{-8}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Decisi{\'o}n {\'o}ptima por activo y multiplicadores KKT de caja en la instancia base ($n=10$).}
+\label{tab:base10_pesos}
+\scriptsize
+\begin{tabular}{@{}llcccccccl@{}}
+\toprule
+Ticker & Sector & $w_{\text{Lag}}$ (\%) & $w_{\text{SLSQP}}$ (\%) & $w_{\text{TC}}$ (\%) & $|\Delta w|$ & $\mu_i^-$ ($w \ge 0$) & $\mu_i^+$ ($w \le 20\%$) & Estado KKT \\
+\midrule
+AAPL & Tecnolog{\'i}a      & $6{,}31$   & $8{,}95$  & $8{,}95$  & $8{,}15\times 10^{-6}$ & $0{,}000000$ & $0{,}000000$ & Interior \\
+MSFT & Software          & $6{,}46$   & $6{,}51$  & $6{,}51$  & $3{,}88\times 10^{-6}$ & $0{,}000000$ & $0{,}000000$ & Interior \\
+JNJ  & Salud             & $7{,}21$   & $6{,}49$  & $6{,}48$  & $1{,}56\times 10^{-5}$ & $0{,}000000$ & $0{,}000000$ & Interior \\
+JPM  & Finanzas          & $12{,}64$  & $18{,}28$ & $18{,}27$ & $6{,}42\times 10^{-5}$ & $0{,}000000$ & $0{,}000002$ & Interior \\
+XOM  & Energ{\'i}a       & $27{,}51$  & $20{,}00$ & $20{,}00$ & $2{,}07\times 10^{-6}$ & $0{,}000000$ & $\mathbf{0{,}006669}$ & Saturado ($w_{\max}$) \\
+PG   & Consumo b{\'a}sico& $36{,}98$  & $20{,}00$ & $20{,}00$ & $1{,}07\times 10^{-5}$ & $0{,}000000$ & $\mathbf{0{,}003610}$ & Saturado ($w_{\max}$) \\
+AMZN & Consumo discr.    & $0{,}93$   & $0{,}00$  & $0{,}00$  & $3{,}67\times 10^{-5}$ & $\mathbf{0{,}000833}$ & $0{,}000000$ & En piso ($w=0$) \\
+CAT  & Industrial        & $11{,}23$  & $16{,}84$ & $16{,}84$ & $2{,}00\times 10^{-5}$ & $0{,}000000$ & $0{,}000001$ & Interior \\
+NEE  & Serv. p{\'u}blicos& $-10{,}91$ & $0{,}00$  & $0{,}00$  & $5{,}51\times 10^{-6}$ & $\mathbf{0{,}006567}$ & $0{,}000000$ & En piso ($w=0$) \\
+LIN  & Materiales        & $1{,}63$   & $2{,}93$  & $2{,}93$  & $3{,}46\times 10^{-5}$ & $0{,}000001$ & $0{,}000000$ & Interior \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figuras/fig2_pesos_y_kkt_base10.pdf}
+\caption{Instancia base ($n=10$): (a) comparaci{\'o}n de pesos {\'o}ptimos entre Lagrange puro y KKT; (b) verificaci{\'o}n visual de la holgura complementaria mediante multiplicadores KKT signados ($\mu_i^+ > 0$ hacia arriba, $-\mu_i^- < 0$ hacia abajo).}
+\label{fig:base10}
+\end{figure*}
+
+La soluci{\'o}n anal{\'i}tica de Lagrange logra $\sigma^* = 14{,}8522\,\%$, pero resulta inimplementable para un inversionista tradicional: exige vender en corto \texttt{NEE} ($-10{,}91\,\%$) y concentrar el $64{,}49\,\%$ del capital en solo dos t{\'i}tulos (\texttt{PG} con $36{,}98\,\%$ y \texttt{XOM} con $27{,}51\,\%$). Al activar las restricciones KKT, ambos solvers coinciden en el mismo portafolio {\'o}ptimo ($\max_i |w_{i,\text{SLSQP}} - w_{i,\text{TC}}| = 6{,}42\times 10^{-5}$ y varianza id{\'e}ntica $2f^* = 0{,}023881$, $\sigma^* = 15{,}4535\,\%$). El capital liberado por los topes de \texttt{PG} y \texttt{XOM} se redistribuye hacia \texttt{JPM} ($18{,}28\,\%$), \texttt{CAT} ($16{,}84\,\%$) y \texttt{AAPL} ($8{,}95\,\%$), con un sobrecosto de apenas $+0{,}60$ puntos porcentuales en volatilidad.
+
+La Fig.~\ref{fig:base10}(b) confirma gr{\'a}ficamente la holgura complementaria~\eqref{eq:kkt_comp}: los seis activos interiores ($0 < w_i^* < 20\,\%$) tienen multiplicadores pr{\'a}cticamente nulos, solo los dos activos saturados en $w_{\max}$ exhiben $\mu_i^+ > 0$ (\texttt{XOM}: $0{,}006669$; \texttt{PG}: $0{,}003610$) y solo los dos activos descartados en $w_i^*=0$ presentan $\mu_i^- > 0$ (\texttt{NEE}: $0{,}006567$; \texttt{AMZN}: $0{,}000833$). Adem{\'a}s, el multiplicador de retorno sube de $\mu_R = 0{,}07005$ (Lagrange) a $0{,}09238$ (KKT), reflejando que exigir rentabilidad adicional cuesta m{\'a}s riesgo cuando el espacio factible est{\'a} acotado.
+
+\subsection{Comparaci{\'o}n computacional y escalamiento ($n = 10 \to 100$)}
+La Tabla~\ref{tab:escalamiento} y la Fig.~\ref{fig:escalamiento} muestran el desempe{\~n}o de SLSQP y \texttt{trust-constr} en las cuatro escalas, incluyendo el efecto de proporcionar o no derivadas anal{\'i}ticas.
+
+\begin{table*}[t]
+\centering
+\caption{Comparaci{\'o}n computacional entre SLSQP y \textnormal{\texttt{trust-constr}} al escalar de $n=10$ a $n=100$ activos.}
+\label{tab:escalamiento}
+\scriptsize
+\renewcommand{\arraystretch}{0.95}
+\begin{tabular}{@{}clccccccccc@{}}
+\toprule
+$n$ & M{\'e}todo & $\sigma^*$ (\%) & Brecha rel. $f^*$ & Tiempo (ms) & DE (ms) & Iter. & \texttt{nfev} & \texttt{njev} & Viol. primal & Res. KKT \\
+\midrule
+\multirow{4}{*}{10}
+ & SLSQP (grad. exacto)         & $15{,}4535$ & $6{,}54\times 10^{-13}$ & $\mathbf{7{,}03}$   & $0{,}68$    & $29$ & $29$   & $29$ & $2{,}78\times 10^{-17}$ & $1{,}34\times 10^{-6}$ \\
+ & SLSQP (sin gradiente)        & $15{,}4535$ & $0{,}00\times 10^{0}$   & $46{,}05$           & $2{,}63$    & $29$ & $319$  & $29$ & $8{,}33\times 10^{-15}$ & $1{,}34\times 10^{-6}$ \\
+ & \texttt{trust-constr} (Hess. exacta) & $15{,}4536$ & $1{,}53\times 10^{-5}$  & $86{,}92$           & $6{,}81$    & $\mathbf{27}$ & $\mathbf{22}$ & $\mathbf{21}$ & $2{,}22\times 10^{-15}$ & $\mathbf{3{,}85\times 10^{-11}}$ \\
+ & \texttt{trust-constr} (BFGS) & $15{,}4535$ & $6{,}09\times 10^{-7}$  & $76{,}11$           & $5{,}44$    & $37$ & $30$   & $30$ & $2{,}76\times 10^{-12}$ & $5{,}25\times 10^{-11}$ \\
+\midrule
+\multirow{4}{*}{30}
+ & SLSQP (grad. exacto)         & $14{,}7605$ & $8{,}59\times 10^{-13}$ & $\mathbf{21{,}95}$  & $1{,}31$    & $37$ & $37$   & $37$ & $0{,}00\times 10^{0}$   & $2{,}91\times 10^{-6}$ \\
+ & SLSQP (sin gradiente)        & $14{,}7605$ & $0{,}00\times 10^{0}$   & $125{,}80$          & $5{,}48$    & $37$ & $1147$ & $37$ & $2{,}22\times 10^{-16}$ & $2{,}91\times 10^{-6}$ \\
+ & \texttt{trust-constr} (Hess. exacta) & $14{,}7609$ & $6{,}29\times 10^{-5}$  & $61{,}15$           & $6{,}11$    & $\mathbf{26}$ & $\mathbf{21}$ & $\mathbf{21}$ & $2{,}13\times 10^{-14}$ & $\mathbf{3{,}62\times 10^{-12}}$ \\
+ & \texttt{trust-constr} (BFGS) & $14{,}7606$ & $1{,}32\times 10^{-5}$  & $148{,}59$          & $7{,}05$    & $52$ & $46$   & $46$ & $0{,}00\times 10^{0}$   & $8{,}49\times 10^{-11}$ \\
+\midrule
+\multirow{4}{*}{60}
+ & SLSQP (grad. exacto)         & $15{,}2601$ & $7{,}82\times 10^{-13}$ & $\mathbf{63{,}32}$  & $4{,}62$    & $\mathbf{27}$ & $28$   & $27$ & $4{,}44\times 10^{-16}$ & $1{,}53\times 10^{-6}$ \\
+ & SLSQP (sin gradiente)        & $15{,}2601$ & $0{,}00\times 10^{0}$   & $196{,}01$          & $4{,}04$    & $27$ & $1648$ & $27$ & $5{,}50\times 10^{-15}$ & $1{,}53\times 10^{-6}$ \\
+ & \texttt{trust-constr} (Hess. exacta) & $15{,}2613$ & $1{,}49\times 10^{-4}$  & $712{,}61$          & $730{,}84$  & $28$ & $\mathbf{23}$ & $\mathbf{23}$ & $6{,}35\times 10^{-14}$ & $\mathbf{1{,}42\times 10^{-11}}$ \\
+ & \texttt{trust-constr} (BFGS) & $15{,}2602$ & $5{,}47\times 10^{-6}$  & $1224{,}51$         & $241{,}49$  & $56$ & $49$   & $49$ & $1{,}06\times 10^{-13}$ & $1{,}77\times 10^{-11}$ \\
+\midrule
+\multirow{4}{*}{100}
+ & SLSQP (grad. exacto)         & $15{,}0224$ & $1{,}13\times 10^{-12}$ & $\mathbf{285{,}97}$ & $162{,}85$  & $\mathbf{23}$ & $\mathbf{23}$ & $\mathbf{23}$ & $6{,}66\times 10^{-16}$ & $3{,}72\times 10^{-6}$ \\
+ & SLSQP (sin gradiente)        & $15{,}0224$ & $0{,}00\times 10^{0}$   & $665{,}32$          & $285{,}11$  & $23$ & $2323$ & $23$ & $7{,}29\times 10^{-13}$ & $3{,}72\times 10^{-6}$ \\
+ & \texttt{trust-constr} (Hess. exacta) & $15{,}0244$ & $2{,}70\times 10^{-4}$  & $1990{,}54$         & $1499{,}47$ & $32$ & $27$   & $27$ & $7{,}06\times 10^{-14}$ & $9{,}89\times 10^{-11}$ \\
+ & \texttt{trust-constr} (BFGS) & $15{,}0225$ & $1{,}01\times 10^{-5}$  & $3739{,}86$         & $1730{,}87$ & $78$ & $71$   & $71$ & $2{,}42\times 10^{-13}$ & $\mathbf{9{,}28\times 10^{-11}}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figuras/fig3_escalamiento_metodos.pdf}
+\caption{Escalamiento computacional entre $n=10$ y $n=100$ activos: (a) tiempo promedio de ejecuci{\'o}n (ms, escala logar{\'i}tmica) y (b) n{\'u}mero de evaluaciones de la funci{\'o}n objetivo (\texttt{nfev}, escala logar{\'i}tmica).}
+\label{fig:escalamiento}
+\end{figure*}
+
+Cuatro patrones claros emergen de la Tabla~\ref{tab:escalamiento} y la Fig.~\ref{fig:escalamiento}:
+\begin{itemize}
+    \item \textbf{Calidad de soluci{\'o}n:} Todas las configuraciones convergieron con {\'e}xito ($100\,\%$) y diferencias m{\'i}nimas en volatilidad ($\le 0{,}002$ puntos porcentuales incluso en $n=100$). SLSQP alcanza el menor $f^*$ y violaciones primales de hasta $10^{-16}$, mientras \texttt{trust-constr} logra residuos de estacionariedad KKT cinco {\'o}rdenes de magnitud menores ($\sim 10^{-11}\text{--}10^{-12}$ frente a $\sim 10^{-6}$ en SLSQP).
+    \item \textbf{Tiempo de c{\'o}mputo:} \textbf{SLSQP (gradiente exacto)} domina en velocidad en todas las instancias: pasa de $7{,}03\text{ ms}$ en $n=10$ a $285{,}97\text{ ms}$ en $n=100$, resultando $7{,}0\times$ m{\'a}s r{\'a}pido que \texttt{trust-constr} (Hessiana exacta, $1990{,}54\text{ ms}$) y $13{,}1\times$ m{\'a}s r{\'a}pido que \texttt{trust-constr} (BFGS, $3739{,}86\text{ ms}$). Aunque \texttt{trust-constr} realiza un n{\'u}mero comparable o menor de iteraciones ($26\text{--}32$ frente a $23\text{--}37$), cada iteraci{\'o}n de barrera y regi{\'o}n de confianza en Python conlleva mayor sobrecosto algebraico que la rutina compilada en Fortran de SLSQP.
+    \item \textbf{Valor de las derivadas anal{\'i}ticas:} Omitir el gradiente en SLSQP dispara las evaluaciones de $f$ en un factor de $(n+1)$: en $n=100$, \texttt{nfev} salta de $23$ a $2323$ ($101\times$) y el tiempo crece $2{,}3\times$ ($665{,}3\text{ ms}$). De manera an{\'a}loga, suministrar la Hessiana exacta $\vect{\Sigma}$ a \texttt{trust-constr} recorta las iteraciones en $n=100$ de $78$ a $32$ ($-59\,\%$) y reduce el tiempo casi a la mitad.
+    \item \textbf{Robustez frente al punto inicial y facilidad de uso:} En $n=30$, ambos m{\'e}todos convergieron al mismo {\'o}ptimo desde cinco puntos iniciales distintos (Tabla~\ref{tab:robustez}), incluyendo un punto infactible ($\vect{w}_0 = \vect{0}$) y uno concentrado en un solo activo. En facilidad de uso, SLSQP posee una sintaxis m{\'a}s breve pero carece de multiplicadores KKT nativos; \texttt{trust-constr} exige objetos \texttt{LinearConstraint}/\texttt{Bounds} y calibraci{\'o}n del par{\'a}metro de barrera, a cambio de entregar directamente los multiplicadores duales y admitir la Hessiana exacta.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Robustez frente a cinco puntos iniciales $\vect{w}_0$ en la instancia $n=30$ ($R_{\min}=29{,}28\,\%$, $w_{\max}=20\,\%$).}
+\label{tab:robustez}
+\scriptsize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Punto inicial $\vect{w}_0$ & \multicolumn{2}{c}{SLSQP} & \multicolumn{2}{c}{\texttt{trust-constr}} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+ & Iter. & $\|\Delta\vect{w}\|_\infty$ & Iter. & $\|\Delta\vect{w}\|_\infty$ \\
+\midrule
+Equipartido ($1/n$)      & $37$ & $1{,}08\times 10^{-3}$ & $26$ & $0{,}00\times 10^{0}$ \\
+Aleatorio Dirichlet \#1  & $37$ & $1{,}05\times 10^{-3}$ & $27$ & $5{,}25\times 10^{-4}$ \\
+Aleatorio Dirichlet \#2  & $33$ & $1{,}09\times 10^{-3}$ & $27$ & $5{,}26\times 10^{-4}$ \\
+Infactible ($\vect{0}$)  & $37$ & $1{,}06\times 10^{-3}$ & $24$ & $1{,}35\times 10^{-3}$ \\
+Concentrado en activo \#1& $36$ & $1{,}14\times 10^{-3}$ & $27$ & $1{,}31\times 10^{-6}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{An{\'a}lisis de sensibilidad}
+% =====================================================================
+Para comprender c{\'o}mo se transforma la \textit{decisi{\'o}n de inversi{\'o}n} $\vect{w}^*$ ---y no solo la varianza $f^*$--- se variaron dos par{\'a}metros estructurales en la instancia base ($n=10$), interpretando los multiplicadores KKT de \texttt{trust-constr} y contrast{\'a}ndolos con derivadas num{\'e}ricas centradas ($\varepsilon = 10^{-4}$).
+
+\subsection{Sensibilidad al retorno m{\'i}nimo exigido $R_{\min}$}
+Se realiz{\'o} un barrido de $25$ valores de $R_{\min}$ desde $8{,}23\,\%$ (por debajo del portafolio de m{\'i}nima varianza global $r_{\text{GMV}} = 10{,}23\,\%$) hasta $19{,}78\,\%$ (pr{\'o}ximo al m{\'a}ximo factible de $19{,}98\,\%$ bajo $w_{\max}=20\,\%$). La Tabla~\ref{tab:sens_R} y la Fig.~\ref{fig:sens_R} sintetizan la evoluci{\'o}n de la frontera eficiente y la rotaci{\'o}n de activos.
+
+\begin{table*}[t]
+\centering
+\caption{Sensibilidad al retorno m{\'i}nimo exigido $R_{\min}$ en $n=10$ ($w_{\max}=20\,\%$) y verificaci{\'o}n de $\partial f^*/\partial R_{\min} = \mu_R$.}
+\label{tab:sens_R}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}ccccccccl@{}}
+\toprule
+$R_{\min}$ (\%) & Ret. (\%) & $\sigma^*$ (\%) & $\mu_R$ (KKT) & $\partial f^*/\partial R_{\min}$ & Error & Act. & Sat. & Composici{\'o}n principal \\
+\midrule
+$8{,}23$  & $10{,}23$ & $13{,}406$ & $0{,}00000$ & $0{,}00000$ & $1{,}41\times 10^{-6}$ & $9$ & $2$ & PG(20\%), JNJ(20\%), XOM(18\%), LIN(12\%), MSFT(10\%) \\
+$10{,}63$ & $10{,}63$ & $13{,}415$ & $0{,}00588$ & $0{,}00587$ & $1{,}12\times 10^{-5}$ & $9$ & $2$ & JNJ(20\%), PG(20\%), XOM(19\%), LIN(11\%), MSFT(10\%) \\
+$13{,}04$ & $13{,}04$ & $13{,}900$ & $0{,}05772$ & $0{,}05777$ & $5{,}30\times 10^{-5}$ & $8$ & $2$ & PG(20\%), XOM(20\%), JNJ(19\%), JPM(12\%), CAT(11\%) \\
+$15{,}45$ & $15{,}45$ & $15{,}087$ & $0{,}08519$ & $0{,}08511$ & $7{,}92\times 10^{-5}$ & $8$ & $2$ & XOM(20\%), PG(20\%), JPM(17\%), CAT(16\%), JNJ(9\%) \\
+$17{,}85$ & $17{,}85$ & $16{,}674$ & $0{,}17758$ & $0{,}17835$ & $7{,}76\times 10^{-4}$ & $8$ & $3$ & XOM(20\%), CAT(20\%), JPM(20\%), PG(18\%), AAPL(16\%) \\
+$19{,}78$ & $19{,}78$ & $19{,}637$ & $0{,}53624$ & $0{,}50355$ & $3{,}27\times 10^{-2}$ & $6$ & $4$ & XOM(20\%), CAT(20\%), JPM(20\%), AAPL(20\%), AMZN(16\%) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figuras/fig4_sensibilidad_Rmin.pdf}
+\caption{Sensibilidad respecto a $R_{\min}$ ($n=10$): (a) fronteras eficientes superpuestas comparando Lagrange puro, KKT sin ventas en corto y KKT completo ($0 \le w_i \le 20\,\%$); (b) rotaci{\'o}n de la decisi{\'o}n {\'o}ptima $\vect{w}^*(R_{\min})$.}
+\label{fig:sens_R}
+\end{figure*}
+
+Los resultados evidencian tres cambios estructurales en la decisi{\'o}n {\'o}ptima:
+\begin{enumerate}
+    \item \textit{R{\'e}gimen inactivo ($R_{\min} < 10{,}23\,\%$):} Al exigir $R_{\min}=8{,}23\,\%$, la cartera alcanza naturalmente $10{,}23\,\%$ (el portafolio GMV) con $\mu_R = 0$; la holgura complementaria se cumple exactamente y predominan t{\'i}tulos defensivos (\texttt{PG} $20\,\%$, \texttt{JNJ} $20\,\%$, \texttt{XOM} $18\,\%$, \texttt{LIN} $12\,\%$).
+    \item \textit{Rotaci{\'o}n sectorial progresiva ($10{,}63\,\% \le R_{\min} \le 17{,}85\,\%$):} Conforme aumenta $R_{\min}$, la restricci{\'o}n se activa ($\mu_R > 0$) y el capital migra sistem{\'a}ticamente desde defensivos de bajo retorno (\texttt{NEE} sale del portafolio alrededor de $12\,\%$ y \texttt{JNJ} cae de $20\,\%$ a $0\,\%$) hacia activos de mayor retorno (\texttt{CAT}, \texttt{JPM} y \texttt{AAPL}), saturando primero dos y luego tres activos en el tope del $20\,\%$. En este tramo interior, $\mu_R$ coincide con la derivada num{\'e}rica $\partial f^*/\partial R_{\min}$ con errores entre $10^{-5}$ y $10^{-4}$, validando~\eqref{eq:envolvente}.
+    \item \textit{Zona extrema ($R_{\min} = 19{,}78\,\%$):} Al acercarse al l{\'i}mite factible, cuatro activos (\texttt{XOM}, \texttt{CAT}, \texttt{JPM}, \texttt{AAPL}) quedan saturados al $20\,\%$ y el algoritmo se ve obligado a asignar $16\,\%$ a \texttt{AMZN} (el activo m{\'a}s vol{\'a}til, $\sigma=38{,}33\,\%$) para cumplir la meta, disparando $\mu_R$ a $0{,}53624$ ($91\times$ m{\'a}s alto que en $10{,}63\,\%$). La discrepancia leve frente a la derivada centrada en ese extremo ($0{,}0327$) ocurre precisamente por la proximidad de un cambio de conjunto activo y la alta curvatura en la frontera factible.
+\end{enumerate}
+
+\subsection{Sensibilidad al tope m{\'a}ximo de concentraci{\'o}n $w_{\max}$}
+Manteniendo fijo $R_{\min} = 16{,}08\,\%$, se vari{\'o} $w_{\max}$ entre $10\,\%$ y $100\,\%$ (Tabla~\ref{tab:sens_wmax} y Fig.~\ref{fig:sens_wmax}), evaluando la diversificaci{\'o}n efectiva mediante el inverso del {\'i}ndice Herfindahl--Hirschman, $N_{\text{eff}} = 1 / \sum_{i=1}^n (w_i^*)^2$.
+
+\begin{table*}[t]
+\centering
+\caption{Sensibilidad al tope m{\'a}ximo por activo $w_{\max}$ en $n=10$ ($R_{\min}=16{,}08\,\%$) y verificaci{\'o}n de $-\partial f^*/\partial w_{\max} = \sum_i \mu_i^+$.}
+\label{tab:sens_wmax}
+\scriptsize
+\begin{tabular}{@{}cccccccl@{}}
+\toprule
+$w_{\max}$ (\%) & $\sigma^*$ (\%) & $N_{\text{eff}}$ & Act. ($\ge 1\%$) & Sat. & $\sum \mu_i^+$ (KKT) & $-\partial f^*/\partial w_{\max}$ & Activos saturados ($\mu_i^+ > 0$) \\
+\midrule
+$10{,}0$ & ---      & ---    & --- & --- & ---       & ---       & Infactible ($r_{\max} = 12{,}51\,\%$) \\
+$12{,}5$ & ---      & ---    & --- & --- & ---       & ---       & Infactible ($r_{\max} = 16{,}03\,\%$) \\
+$15{,}0$ & $16{,}1743$ & $7{,}08$ & $8$ & $5$ & $0{,}04823$ & $0{,}04810$ & XOM($0{,}0213$), CAT($0{,}0118$), JPM($0{,}0083$), PG($0{,}0056$), AAPL($0{,}0011$) \\
+$17{,}5$ & $15{,}6602$ & $6{,}80$ & $8$ & $4$ & $0{,}02012$ & $0{,}02050$ & XOM($0{,}0110$), PG($0{,}0045$), CAT($0{,}0026$), JPM($0{,}0021$) \\
+$20{,}0$ & $15{,}4536$ & $6{,}29$ & $8$ & $2$ & $0{,}01028$ & $0{,}01061$ & XOM($0{,}0067$), PG($0{,}0036$) \\
+$25{,}0$ & $15{,}2091$ & $5{,}48$ & $8$ & $2$ & $0{,}00472$ & $0{,}00510$ & XOM($0{,}0026$), PG($0{,}0021$) \\
+$30{,}0$ & $15{,}1370$ & $4{,}67$ & $7$ & $1$ & $0{,}00063$ & $0{,}00063$ & PG($0{,}0006$) \\
+$40{,}0$ & $15{,}1318$ & $4{,}40$ & $6$ & $0$ & $0{,}00000$ & $0{,}00000$ & Ninguno (cota inactiva) \\
+$100{,}0$& $15{,}1317$ & $4{,}40$ & $6$ & $0$ & $0{,}00000$ & $0{,}00000$ & Ninguno (cota inactiva) \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figuras/fig5_sensibilidad_wmax.pdf}
+\caption{Sensibilidad respecto al tope m{\'a}ximo $w_{\max}$ ($n=10$, $R_{\min}=16{,}08\,\%$): (a) intercambio entre volatilidad $\sigma^*$ y n{\'u}mero efectivo de activos $N_{\text{eff}}$; (b) desactivaci{\'o}n secuencial de los multiplicadores $\mu_i^+$ por holgura complementaria.}
+\label{fig:sens_wmax}
+\end{figure*}
+
+Este an{\'a}lisis aporta tres hallazgos clave sobre la decisi{\'o}n:
+\begin{enumerate}
+    \item \textit{Umbral de factibilidad:} Para $w_{\max} \le 12{,}5\,\%$, el problema es \textbf{infactible}, porque ni siquiera concentrando el tope en los activos m{\'a}s rentables se supera $16{,}03\,\%$ de retorno.
+    \item \textit{Intercambio asim{\'e}trico entre diversificaci{\'o}n y riesgo:} Relajar $w_{\max}$ desde $20\,\%$ hasta $40\,\%$ (donde la cota superior se vuelve inactiva) solo reduce la volatilidad en $0{,}32$ puntos porcentuales ($15{,}45\,\% \to 15{,}13\,\%$), pero desploma la diversificaci{\'o}n efectiva en un $30\,\%$ ($N_{\text{eff}}$ cae de $6{,}29$ a $4{,}40$ activos efectivos, y la cartera pasa de $8$ a $6$ t{\'i}tulos).
+    \item \textit{Jerarqu{\'i}a de cuellos de botella v{\'i}a $\mu_i^+$:} La Fig.~\ref{fig:sens_wmax}(b) muestra c{\'o}mo los multiplicadores $\mu_i^+$ se apagan escalonadamente al relajar el l{\'i}mite: en $w_{\max}=15\,\%$ hay cinco activos saturados liderados por \texttt{XOM} ($\mu^+=0{,}0213$) y \texttt{CAT} ($0{,}0118$); en $20\,\%$ solo persisten \texttt{XOM} y \texttt{PG}; en $30\,\%$ {\'u}nicamente \texttt{PG} permanece activo ($\mu^+=0{,}0006$); y desde $40\,\%$ todos son cero. En cada nivel factible, $\sum_i \mu_i^+$ reproduce la pendiente num{\'e}rica $-\partial f^*/\partial w_{\max}$ con gran exactitud.
+\end{enumerate}
+
+% =====================================================================
+\section{Discusi{\'o}n}
+% =====================================================================
+Contrastar nuestros resultados experimentales con los trabajos revisados permite explicar tanto las coincidencias como los matices que solo emergen al resolver instancias reales bajo condiciones controladas.
+
+\textbf{Restricciones KKT frente a la soluci{\'o}n anal{\'i}tica y la literatura financiera:} Nuestros resultados coinciden directamente con Merton~\cite{merton1972} en que la soluci{\'o}n de Lagrange define la envolvente inferior de volatilidad ($14{,}85\,\%$), pero confirman cuantitativamente la cr{\'i}tica de Kolm \textit{et al.}~\cite{kolm2014}, De~Greiff y Rivera~\cite{degreiff2018} y Boyd \textit{et al.}~\cite{boyd2024}: sin cotas KKT, el optimizador explota posiciones cortas ($-10{,}91\,\%$) y sobreconcentraciones ($36{,}98\,\%$) inviables en mercados reales. M{\'a}s a{\'u}n, el hallazgo de que limitar cada activo a $w_{\max}=20\,\%$ incrementa $N_{\text{eff}}$ de $4{,}40$ a $6{,}29$ con un costo marginal de apenas $+0{,}32$ puntos porcentuales en volatilidad respalda emp{\'i}ricamente la tesis de Jagannathan y Ma~\cite{jagannathan2003}: imponer topes moderados act{\'u}a como un seguro de diversificaci{\'o}n muy barato en riesgo \textit{in-sample}. A diferencia de~\cite{degreiff2018}, donde los costos no convexos obligaron a recurrir a metaheur{\'i}sticas sin garant{\'i}as de optimalidad, nuestra formulaci{\'o}n convexa obtiene el {\'o}ptimo global certificado en milisegundos y, extendiendo el enfoque Lagrangiano de Sukono \textit{et al.}~\cite{sukono2024}, conecta cada restricci{\'o}n activa con su derivada exacta de sensibilidad.
+
+\textbf{Desempe{\~n}o de SLSQP frente a Punto Interior:} Nuestros experimentos confirman la observaci{\'o}n de Garg \textit{et al.}~\cite{garg2025} y Vogklis y Lagaris~\cite{vogklis2025} sobre la notable eficacia de los m{\'e}todos SQP/conjunto activo en portafolios acotados: con gradiente anal{\'i}tico, SLSQP resuelve $n=100$ en $286\text{ ms}$ y $23$ iteraciones. Sin embargo, ampliamos y matizamos~\cite{garg2025} en dos aspectos cr{\'i}ticos que dicho trabajo no cuantific{\'o}: primero, si se omite el gradiente anal{\'i}tico (uso ingenuo de SciPy), las evaluaciones de SLSQP escalan como $O(n)$ por iteraci{\'o}n ($101\times$ m{\'a}s llamadas en $n=100$); segundo, la API de SLSQP no entrega los multiplicadores KKT, lo que dificulta el an{\'a}lisis de sensibilidad sin reconstrucci{\'o}n dual adicional.
+
+Por su parte, aunque la teor{\'i}a asint{\'o}tica de punto interior~\cite{byrd1999,nocedal2006} y solvers especializados en C++ como PIQP~\cite{schwan2023} o rutinas vectorizadas~\cite{kontosakos2020} destacan por su escalabilidad en gran escala, nuestros datos revelan una diferencia relevante en el rango $n \le 100$ dentro de SciPy~\cite{virtanen2020}: \texttt{trust-constr} resulta entre $2{,}8\times$ y $12{,}4\times$ m{\'a}s lento que SLSQP con gradiente exacto debido a la sobrecarga de su implementaci{\'o}n gen{\'e}rica en Python para PNL no lineal. A cambio, \texttt{trust-constr} exhibe dos ventajas claras: (i) residuos de estacionariedad KKT cinco {\'o}rdenes de magnitud m{\'a}s peque{\~n}os ($\sim 10^{-11}$ frente a $\sim 10^{-6}$), y (ii) disponibilidad directa de \texttt{res.v} para auditar precios sombra. Asimismo, nuestro hallazgo sobre la calibraci{\'o}n de \texttt{initial\_barrier\_parameter} explica por qu{\'e} los usuarios que ejecutan \texttt{trust-constr} con opciones por defecto sobre funciones objetivo peque{\~n}as ($f^* \sim 10^{-2}$) pueden observar brechas artificiales respecto a SLSQP.
+
+% =====================================================================
+\section{Conclusiones}
+% =====================================================================
+A partir de los experimentos propios realizados sobre datos reales del S\&P~500 (2022--2024), se extraen cuatro conclusiones principales:
+\begin{enumerate}
+    \item \textbf{Necesidad operativa de KKT:} Pasar de multiplicadores de Lagrange puros a condiciones KKT elimina ventas en corto ($-10{,}91\,\%$) y sobreconcentraciones ($36{,}98\,\%$) con una penalizaci{\'o}n reducida en volatilidad ($+0{,}60$ pp en $n=10$), preservando garant{\'i}as de optimalidad global al ser $\vect{\Sigma} \succ 0$.
+    \item \textbf{Compromiso entre SLSQP y \texttt{trust-constr}:} Para problemas cuadr{\'a}ticos de portafolio hasta $n=100$ en SciPy, \textbf{SLSQP con gradiente anal{\'i}tico} es la opci{\'o}n superior cuando se prioriza velocidad (p.~ej., trazado r{\'a}pido de fronteras eficientes o rebalanceos frecuentes: $7\text{--}286\text{ ms}$), mientras que \textbf{\texttt{trust-constr} con Hessiana exacta y barrera calibrada} es preferible cuando se requiere m{\'a}xima precisi{\'o}n dual ($\sim 10^{-11}$) y extracci{\'o}n directa de multiplicadores KKT para sensibilidad.
+    \item \textbf{Impacto decisivo de las derivadas anal{\'i}ticas:} Proveer $\nabla f(\vect{w})=\vect{\Sigma}\vect{w}$ y $\nabla^2 f(\vect{w})=\vect{\Sigma}$ no es un detalle menor: evita un crecimiento de $101\times$ en \texttt{nfev} para SLSQP y recorta en $59\,\%$ las iteraciones de \texttt{trust-constr} en $n=100$.
+    \item \textbf{Valor decisional de los multiplicadores KKT:} Los multiplicadores $\mu_R$ y $\mu_i^+$ predicen con precisi{\'o}n las derivadas del riesgo {\'o}ptimo, identifican los activos cuello de botella (\texttt{XOM} y \texttt{PG} en $w_{\max}=20\,\%$) y evidencian que imponer un tope de $20\,\%$ preserva alta diversificaci{\'o}n ($N_{\text{eff}}=6{,}29$) a un costo m{\'i}nimo de volatilidad ($+0{,}32$ pp frente a no imponer tope).
+\end{enumerate}
+
+\textbf{Limitaciones:} El estudio emplea estimadores muestrales hist{\'o}ricos (\textit{in-sample}) de $\vect{r}$ y $\vect{\Sigma}$ sin evaluaci{\'o}n rodante fuera de muestra; no incluye costos de transacci{\'o}n ni restricciones enteras de cardinalidad; y eval{\'u}a la comparaci{\'o}n computacional hasta $n=100$ utilizando solvers gen{\'e}ricos de PNL en SciPy.
+
+\textbf{Trabajo futuro:} Se propone (i) incorporar estimadores robustos de covarianza (\textit{shrinkage} de Ledoit--Wolf) y retornos tipo Black--Litterman con validaci{\'o}n \textit{out-of-sample} por ventanas m{\'o}viles; (ii) escalar a $n \ge 500$ activos contrastando SLSQP y \texttt{trust-constr} contra solvers especializados de punto interior proximal como PIQP~\cite{schwan2023}; y (iii) agregar restricciones no lineales de rotaci{\'o}n de cartera o medidas de riesgo asim{\'e}trico (CVaR).
+
+% =====================================================================
+% REFERENCIAS (formato IEEE, todas citadas en el texto)
+% =====================================================================
+\bibliographystyle{IEEEtran}
+\bibliography{referencias}
+
+% =====================================================================
+% ANEXOS (a una columna para ubicar la matriz completa sin pagina en blanco)
+% =====================================================================
+\clearpage
+\onecolumn
+\appendices
+
+\section{Matriz de literatura completa}
+La Tabla~\ref{tab:matriz_lit} sintetiza los art{\'i}culos revisados con revisi{\'o}n por pares y referencias metodol{\'o}gicas base utilizadas en la formulaci{\'o}n, implementaci{\'o}n y discusi{\'o}n de este proyecto.
+
+\begin{table}[h!]
+\centering
+\caption{Matriz de literatura revisada (todas las referencias cuentan con DOI o enlace verificable en la secci{\'o}n de Referencias).}
+\label{tab:matriz_lit}
+\scriptsize
+\renewcommand{\arraystretch}{1.12}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{1.95cm}p{2.65cm}p{2.85cm}p{2.65cm}p{2.35cm}p{4.35cm}@{}}
+\toprule
+\textbf{Ref.} & \textbf{Problema} & \textbf{Modelo} & \textbf{M{\'e}todo} & \textbf{Datos} & \textbf{Conclusi{\'o}n} \\
+\midrule
+Markowitz (1952)~\cite{markowitz1952} & Selecci{\'o}n {\'o}ptima de portafolios bajo incertidumbre & Media--varianza cuadr{\'a}tica con retorno y presupuesto & Programaci{\'o}n cuadr{\'a}tica (teor{\'i}a de cartera) & Conceptual / ilustrativo & La diversificaci{\'o}n reduce el riesgo mediante covarianzas y define la frontera eficiente. \\
+Merton (1972)~\cite{merton1972} & Caracterizaci{\'o}n anal{\'i}tica de la frontera eficiente & Media--varianza solo con igualdades (sin cotas) & Multiplicadores de Lagrange (sistema lineal cerrado) & Anal{\'i}tico ($n$ activos riesgosos) & La frontera eficiente es una hip{\'e}rbola en $(\sigma,r)$ y cumple el teorema de dos fondos. \\
+Jagannathan y Ma (2003)~\cite{jagannathan2003} & Riesgo fuera de muestra en portafolios grandes & Media--varianza con $w_i \ge 0$ y topes superiores & QP con restricciones de caja (KKT) & Acciones NYSE, AMEX y NASDAQ & Las cotas de no negatividad y topes regularizan $\vect{\Sigma}$ y reducen el riesgo fuera de muestra. \\
+Kolm \textit{et al.} (2014)~\cite{kolm2014} & Brecha entre Markowitz cl{\'a}sico y gesti{\'o}n real & Extensiones convexas y robustas de media--varianza & Revisi{\'o}n de QP, SOCP y optimizaci{\'o}n robusta & Revisi{\'o}n de literatura emp{\'i}rica & El modelo sin cotas es altamente sensible a errores muestrales; restricciones de diversificaci{\'o}n estabilizan los pesos. \\
+Byrd \textit{et al.} (1999)~\cite{byrd1999} & Programaci{\'o}n no lineal restringida a gran escala & PNL general con igualdades y desigualdades & Punto interior primal--dual con regi{\'o}n de confianza & Conjunto de pruebas CUTE & Convergencia robusta en problemas con numerosas desigualdades; base algor{\'i}tmica de \texttt{trust-constr}. \\
+De Greiff y Rivera (2018)~\cite{degreiff2018} & Portafolios con costos de transacci{\'o}n y fricciones & Media--varianza extendido multiobjetivo & Algoritmo gen{\'e}tico multiobjetivo vs. Markowitz & Acciones de la Bolsa de Valores de Colombia & Ignorar fricciones operativas produce portafolios ineficientes en mercados concentrados. \\
+Virtanen \textit{et al.} (2020)~\cite{virtanen2020} & Computaci{\'o}n cient{\'i}fica y optimizaci{\'o}n en Python & Biblioteca est{\'a}ndar (\texttt{scipy.optimize}) & Implementaci{\'o}n integrada de SLSQP y \texttt{trust-constr} & Benchmarks de software cient{\'i}fico & Provee algoritmos estandarizados, abiertos y reproducibles para optimizaci{\'o}n no lineal restringida. \\
+Kontosakos (2020)~\cite{kontosakos2020} & Aceleraci{\'o}n num{\'e}rica de carteras media--varianza & QP convexo de Markowitz multi-escenario & QP vectorizado frente a rutinas iterativas & Retornos simulados multi-activo & La vectorizaci{\'o}n reduce sustancialmente el tiempo al resolver m{\'u}ltiples escenarios simult{\'a}neos. \\
+Schwan \textit{et al.} (2023)~\cite{schwan2023} & Resoluci{\'o}n eficiente de programas cuadr{\'a}ticos convexos & QP convexo general (incluye portafolios) & Punto interior proximal (\texttt{PIQP}) vs. solvers QP & Benchmarks de QP, control y portafolios & Combinar punto interior con regularizaci{\'o}n proximal mejora la estabilidad y velocidad en escalas medianas y grandes. \\
+Boyd \textit{et al.} (2024)~\cite{boyd2024} & Construcci{\'o}n moderna de portafolios Markowitz & Formulaci{\'o}n convexa con cotas de exposici{\'o}n y riesgo & Optimizaci{\'o}n convexa / punto interior & Datos reales de mercados accionarios & El marco de Markowitz sigue vigente cuando incorpora restricciones convexas realistas y an{\'a}lisis de sensibilidad. \\
+Sukono \textit{et al.} (2024)~\cite{sukono2024} & Optimizaci{\'o}n media--VaR con pasivos y tasa libre de riesgo & Cuadr{\'a}tico con aversi{\'o}n al riesgo y restricciones & Multiplicadores de Lagrange y KKT matricial & Sector minero y energ{\'e}tico (Indonesia) & El enfoque Lagrangiano--KKT ofrece reglas claras sobre el equilibrio riesgo--retorno al variar la aversi{\'o}n al riesgo. \\
+Garg \textit{et al.} (2025)~\cite{garg2025} & Gesti{\'o}n de riesgo en inversiones con Python & Teor{\'i}a Moderna de Portafolios (Markowitz) & SciPy (\texttt{minimize} con SLSQP) & Datos hist{\'o}ricos de acciones & SLSQP en SciPy resulta accesible y eficaz para construir carteras eficientes y gestionar riesgo. \\
+Vogklis y Lagaris (2025)~\cite{vogklis2025} & QP estrictamente convexo con restricciones de caja & Minimizaci{\'o}n cuadr{\'a}tica con $l_i \le x_i \le u_i$ & Conjunto activo primal--dual con multiplicadores & Benchmarks de QP medianos y grandes & Actualizar simult{\'a}neamente variables primales y multiplicadores acelera la convergencia en problemas acotados. \\
+Nocedal y Wright (2006)~\cite{nocedal2006} & Teor{\'i}a y algoritmos de optimizaci{\'o}n no lineal & PNL general con igualdades y desigualdades & Lagrange, KKT, SQP y punto interior & Referencia te{\'o}rica de texto & Establece suficiencia KKT en convexidad, teorema de la envolvente y propiedades de convergencia de SQP e IPM. \\
+Kraft (1988)~\cite{kraft1988} & Software para programaci{\'o}n cuadr{\'a}tica secuencial & PNL con igualdades, desigualdades y cotas & Algoritmo SLSQP (m{\'i}nimos cuadrados secuenciales) & Problemas est{\'a}ndar de prueba PNL & Define la arquitectura num{\'e}rica base del solver SLSQP empleado en SciPy. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Reproducibilidad y enlace al c{\'o}digo}
+Todo el c{\'o}digo fuente, los datos hist{\'o}ricos congelados (\texttt{precios\_sp500\_2022\_2024.csv}), las tablas de resultados y los scripts de generaci{\'o}n de figuras se encuentran disponibles en el repositorio del grupo:
+\begin{itemize}
+    \item \textbf{Notebook ejecutable en Google Colab y repositorio:} \url{https://github.com/USUARIO/proyecto-optimizacion-kkt} \textit{(reemplazar por el enlace p{\'u}blico final de GitHub o Google Colab del grupo antes de compilar el PDF definitivo)}.
+    \item \textbf{Archivo principal:} \texttt{proyecto\_markowitz\_kkt.ipynb} (100\,\% autocontenido; basta ejecutar \textit{Entorno de ejecuci{\'o}n $\rightarrow$ Ejecutar todo} para regenerar exactamente las Tablas~\ref{tab:instancias}--\ref{tab:sens_wmax} y las Figs.~\ref{fig:datos10}--\ref{fig:sens_wmax}).
+\end{itemize}
+
+\end{document}

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+resultados_proyecto.zip
+.DS_Store
+Thumbs.db

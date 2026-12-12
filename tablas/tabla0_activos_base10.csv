@@ -1,0 +1,11 @@
+Ticker,Sector,Retorno anual (%),Volatilidad anual (%),Sharpe (rf=0)
+AAPL,Tecnología,14.9,27.09,0.55
+MSFT,Software,12.38,27.58,0.449
+JNJ,Salud,-1.47,16.38,-0.09
+JPM,Finanzas,19.12,24.99,0.765
+XOM,Energía,24.91,27.23,0.915
+PG,Consumo básico,5.0,17.59,0.284
+AMZN,Consumo discrec.,15.81,38.33,0.412
+CAT,Industrial,25.14,29.55,0.851
+NEE,Serv. públicos,-1.6,28.33,-0.056
+LIN,Materiales,10.95,22.19,0.493

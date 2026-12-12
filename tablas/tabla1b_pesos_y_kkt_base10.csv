@@ -1,0 +1,11 @@
+Ticker,Sector,w_Lagrange (%),w_SLSQP (%),w_trust-constr (%),|Δw| (SLSQP vs TC),μ_i⁻ (w≥0),μ_i⁺ (w≤0.20),Estado KKT
+AAPL,Tecnología,6.31,8.95,8.95,8.15e-06,0.0,0.0,Interior (0<w<20%)
+MSFT,Software,6.46,6.51,6.51,3.88e-06,0.0,0.0,Interior (0<w<20%)
+JNJ,Salud,7.21,6.49,6.48,1.56e-05,0.0,0.0,Interior (0<w<20%)
+JPM,Finanzas,12.64,18.28,18.27,6.42e-05,0.0,2e-06,Interior (0<w<20%)
+XOM,Energía,27.51,20.0,20.0,2.07e-06,0.0,0.006669,Saturado (w=20%)
+PG,Consumo básico,36.98,20.0,20.0,1.07e-05,0.0,0.00361,Saturado (w=20%)
+AMZN,Consumo discrec.,0.93,0.0,0.0,3.67e-05,0.000833,0.0,En piso (w=0)
+CAT,Industrial,11.23,16.84,16.84,2.00e-05,0.0,1e-06,Interior (0<w<20%)
+NEE,Serv. públicos,-10.91,0.0,0.0,5.51e-06,0.006567,0.0,En piso (w=0)
+LIN,Materiales,1.63,2.93,2.93,3.46e-05,1e-06,0.0,Interior (0<w<20%)
